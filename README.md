@@ -6,10 +6,51 @@ An end-to-end ETL data pipeline orchestrated with **Apache Airflow** (via Docker
 
 ```mermaid
 flowchart LR
-    API["OpenSky Network API"] --> B["Bronze Layer<br/>(Raw JSON)"]
-    B --> S["Silver Layer<br/>(Cleaned CSV)"]
-    S --> G["Gold Layer<br/>(Aggregated CSV)"]
-    G --> SF["Snowflake<br/>(MERGE Upsert)"]
+    API["<b>OpenSky Network API</b><br/>REST • Live Aircraft States<br/>/api/states/all"]
+
+    subgraph AIRFLOW["Apache Airflow 2.9.3  •  DAG: flights_ops_medallion_pipe  •  */30 * * * *"]
+        direction LR
+        B["<b>BRONZE</b><br/>bronze_ingest<br/>Raw JSON Snapshots<br/>flights_&#60;ts&#62;.json"]
+        S["<b>SILVER</b><br/>silver_transform<br/>Parse 17 Fields • pandas<br/>flights_silver.csv"]
+        G["<b>GOLD</b><br/>gold_layer<br/>Country Aggregations<br/>flights_gold.csv"]
+        B -->|"XCom"| S -->|"XCom"| G
+    end
+
+    subgraph SNOW["Snowflake Cloud Warehouse"]
+        direction TB
+        SF["<b>FLIGHTS.FLIGHTS_SCHEMA</b><br/>FLIGHT_TABLE<br/>Idempotent MERGE Upsert"]
+        DASH["<b>Flights Dashboard</b><br/>Active Flights • Top 5 Countries<br/>Total Flights & Avg Velocity"]
+        SF -->|"SQL Query"| DASH
+    end
+
+    subgraph INFRA["Docker Compose Infrastructure"]
+        direction LR
+        PG["PostgreSQL 15<br/>Metadata DB"] --- WS["Airflow Webserver<br/>:8080"] --- SC["Airflow Scheduler<br/>+ Shared Volumes"]
+    end
+
+    API -->|"Every 30 min"| B
+    G -->|"XCom + MERGE"| SF
+    INFRA -.->|"Runs"| AIRFLOW
+
+    classDef api fill:#0f2942,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+    classDef bronze fill:#3b2314,stroke:#d97706,stroke-width:2px,color:#fef3c7
+    classDef silver fill:#1e293b,stroke:#cbd5e1,stroke-width:2px,color:#f1f5f9
+    classDef gold fill:#3b2f0b,stroke:#eab308,stroke-width:2px,color:#fef9c3
+    classDef snow fill:#0c2d48,stroke:#29b5e8,stroke-width:2px,color:#e0f2fe
+    classDef dash fill:#102a43,stroke:#29b5e8,stroke-width:2px,color:#e0f2fe
+    classDef infra fill:#111827,stroke:#475569,stroke-width:1px,color:#cbd5e1
+
+    class API api
+    class B bronze
+    class S silver
+    class G gold
+    class SF snow
+    class DASH dash
+    class PG,WS,SC infra
+
+    style AIRFLOW fill:#0d1f26,stroke:#14b8a6,stroke-width:2px,stroke-dasharray: 6 4,color:#99f6e4
+    style SNOW fill:#0b192c,stroke:#29b5e8,stroke-width:2px,stroke-dasharray: 6 4,color:#7dd3fc
+    style INFRA fill:#0b1020,stroke:#334155,stroke-width:1px,color:#94a3b8
 ```
 
 The DAG (`flights_ops_medallion_pipe`) runs every **30 minutes** (`*/30 * * * *`) with `catchup=False`:
